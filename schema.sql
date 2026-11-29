@@ -213,6 +213,11 @@ grant  execute on function create_order(jsonb) to authenticated;
 grant  execute on function cancel_order(uuid)  to authenticated;
 grant  execute on function is_owner()          to authenticated;
 
+-- ---------- Acceso por la API (solo usuarios con sesión) ----------
+revoke all on all tables in schema public from anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on product_stock to authenticated;
+
 -- ---------- Permisos (RLS) ----------
 alter table app_owners    enable row level security;
 alter table products      enable row level security;
