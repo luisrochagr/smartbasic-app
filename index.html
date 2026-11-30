@@ -460,13 +460,14 @@ function vStock(){
   const own=S.owner,f=factor();
   const list=S.products.slice().sort((a,b)=>a.sort-b.sort);
   const low=list.filter(p=>p.active&&!(p.bundle&&p.bundle.length)&&avail(p)<=lowAt(p));
-  return`<div class="vh"><h1>Stock</h1>${own?`<div class="row"><button class="btn sm" data-act="s-entry" type="button">+ Entrada</button><button class="btn sm" data-act="s-new" type="button">+ Producto</button></div>`:''}</div>
+  return`<div class="vh"><h1>Stock</h1><div class="row"><button class="btn sm" data-act="s-entry" type="button">+ Llegó mercancía</button>${own?`<button class="btn sm" data-act="s-new" type="button">+ Producto</button>`:''}</div></div>
+  <div class="xs muted" style="margin:-4px 0 10px">Toca un producto para ${own?'editarlo o corregir el stock':'corregir el stock si contaste y no cuadra'}.</div>
   ${low.length?`<div class="banner"><b>Por reponer:</b> ${low.map(p=>esc(p.name)+' ('+avail(p)+')').join(' · ')}<div style="margin-top:8px"><button class="btn sm" data-act="s-copy" type="button">Copiar lista para el proveedor</button></div></div>`:''}
   ${CATS.concat([...new Set(list.map(p=>p.category).filter(c=>!CATS.includes(c)))]).map(cat=>{
     const ps=list.filter(p=>p.category===cat);if(!ps.length)return'';
     return`<div class="card"><h2>${esc(cat)}</h2>${ps.map(p=>{const a=avail(p),c=costOf(p),pr=num(p.price_bcv),pu=pr/f,isB=p.bundle&&p.bundle.length;
       const sub=own?(c!=null&&pr?`Costo ${m2(c)} · gana ${m2(pu-c)} USDT (${Math.round((pu-c)/pu*100)}%)`:'<span class="low">Falta costo o precio</span>'):(isB?'Combo: se arma con el stock de sus piezas':'');
-      return`<div class="srow" ${own?`data-act="s-edit" data-id="${esc(p.id)}" style="cursor:pointer"`:''}>${photoTag(p,'th')}
+      return`<div class="srow" ${own||!isB?`data-act="s-edit" data-id="${esc(p.id)}" style="cursor:pointer"`:''}>${photoTag(p,'th')}
         <div class="info"><b>${esc(p.name)}${p.active?'':' · inactivo'}</b><div class="xs muted">${pr?'$'+m2(pr)+' BCV':'Sin precio'}${p.provisional?' · por confirmar':''}${sub?' · '+sub:''}</div></div>
         <div class="qty"><b class="${a<=0?'out':a<=lowAt(p)?'low':''}">${a}</b><span class="xs muted">disp.</span></div></div>`}).join('')}</div>`}).join('')}
   ${list.length?'':emptyBox('Aún no hay productos','Corre el archivo schema.sql en Supabase para precargarlos.')}`;
@@ -527,9 +528,29 @@ function openEntry(){
   <p class="muted sm">Cuando llega un pedido del proveedor. Suma al stock.</p>
   <label class="l">Producto</label><select class="inp" id="en-p">${ps.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (hay ${avail(p)})</option>`).join('')}</select>
   <div class="g2"><div><label class="l">Cantidad que llegó</label><input class="inp" id="en-q" type="number" min="1" inputmode="numeric"></div>
-  <div><label class="l">Costo unit. USDT (opcional)</label><input class="inp" id="en-c" type="number" step="0.01" inputmode="decimal"></div></div>
+  ${S.owner?`<div><label class="l">Costo unit. USDT (opcional)</label><input class="inp" id="en-c" type="number" step="0.01" inputmode="decimal"></div>`:'<div></div>'}</div>
   <label class="l">Nota</label><input class="inp" id="en-n" placeholder="Pedido del proveedor, fecha…">
   <button class="btn pri big" data-act="en-save" type="button" style="margin-top:16px">Sumar al stock</button><div class="msg" id="en-msg"></div>`);
+}
+function openCount(id){
+  const p=prod(id);if(!p||(p.bundle&&p.bundle.length))return;
+  openModal(`<div class="mhd"><h1>Corregir stock</h1><button class="x" data-act="m-close" type="button">×</button></div>
+  <div class="cl" style="border:0">${photoTag(p,'th')}<div class="nm">${esc(p.name)}<div class="xs muted">El sistema dice: <b>${avail(p)}</b></div></div></div>
+  <label class="l">¿Cuántos hay contados?</label><input class="inp" id="cnt-q" type="number" min="0" inputmode="numeric" placeholder="${avail(p)}">
+  <label class="l">Motivo *</label><input class="inp" id="cnt-n" placeholder="Ej: conteo del domingo, uno salió dañado…">
+  <div class="xs muted" style="margin-top:6px">Para mercancía nueva usa “+ Llegó mercancía”. Esto es solo para cuando el conteo no cuadra.</div>
+  <button class="btn pri big" data-act="cnt-save" data-id="${esc(p.id)}" type="button" style="margin-top:14px">Guardar conteo</button><div class="msg" id="cnt-msg"></div>`);
+}
+async function saveCount(btn){
+  const p=prod(btn.dataset.id),v=$('#cnt-q').value,note=$('#cnt-n').value.trim();
+  if(v===''||num(v)<0)return setMsg('#cnt-msg','Pon cuántos contaste.','err');
+  if(!note)return setMsg('#cnt-msg','Escribe el motivo.','err');
+  const diff=Math.round(num(v))-avail(p);
+  if(!diff){closeModal();toast('El stock ya cuadraba');return}
+  btn.disabled=true;
+  const r=await sb.from('stock_moves').insert({product_id:p.id,qty:diff,kind:'ajuste',note:'Conteo: '+note});
+  btn.disabled=false;if(r.error)return setMsg('#cnt-msg',r.error.message,'err');
+  closeModal();toast('Stock corregido ('+(diff>0?'+':'')+diff+')');await loadAll();
 }
 async function saveEntry(btn){
   const pid=$('#en-p').value,q=Math.round(num($('#en-q').value));
@@ -537,7 +558,7 @@ async function saveEntry(btn){
   btn.disabled=true;
   const r=await sb.from('stock_moves').insert({product_id:pid,qty:q,kind:'compra',note:$('#en-n').value.trim()||null});
   if(r.error){btn.disabled=false;return setMsg('#en-msg',r.error.message,'err')}
-  const c=$('#en-c').value;if(c!=='')await sb.from('product_costs').upsert({product_id:pid,cost_usdt:num(c)});
+  const ce=$('#en-c'),c=ce?ce.value:'';if(S.owner&&c!=='')await sb.from('product_costs').upsert({product_id:pid,cost_usdt:num(c)});
   closeModal();toast('Stock actualizado');await loadAll();
 }
 
@@ -832,7 +853,8 @@ const ACT={
   'o-mrw':b=>{const id=b.dataset.id,g=$('#gd-'+id);if(!g||!g.value.trim()){toast('Pon el número de guía');return}setOrder(id,{status:'en_ruta',courier:'MRW',guide:g.value.trim()})},
   'o-done':b=>setOrder(b.dataset.id,{status:'entregado',delivered_at:new Date().toISOString()}),
   'o-void':async b=>{const id=b.dataset.id;if(S.arm!=='v'+id){S.arm='v'+id;render();return}S.arm=null;const {error}=await sb.rpc('cancel_order',{p_id:id});if(error)toast(error.message);else{toast('Venta anulada, stock devuelto');await loadAll()}},
-  's-edit':b=>openProduct(b.dataset.id),
+  's-edit':b=>S.owner?openProduct(b.dataset.id):openCount(b.dataset.id),
+  'cnt-save':b=>saveCount(b),
   's-new':()=>openProduct(null),
   's-entry':()=>openEntry(),
   's-copy':()=>{const low=S.products.filter(p=>p.active&&!(p.bundle&&p.bundle.length)&&avail(p)<=lowAt(p));copyText('Hola, quiero hacer un pedido:\n'+low.map(p=>'- '+p.name+' (me quedan '+avail(p)+')').join('\n'))},
