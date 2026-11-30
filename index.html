@@ -234,7 +234,7 @@ const sb=window.supabase.createClient(C.url,C.anonKey,{auth:{persistSession:true
 const S={session:null,owner:false,role:'seller',tab:'vender',
   products:[],stock:{},costs:{},settings:{},orders:[],chats:[],expenses:[],
   cart:{},co:null,cat:'Todos',q:'',ost:'por_entregar',oq:'',period:'mes',dtab:'resumen',
-  ch:{result:'',reason:'',channel:'Meta ads',product_id:'',note:''},
+  ch:{result:'',reason:'',channel:'Meta ads',product_id:'',note:'',customer:'',phone:'',next:'1'},ctab:'seg',touch:null,lost:null,fromLead:null,
   arm:null,loaded:false,err:''};
 
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.remove('hide');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.add('hide'),2400)}
@@ -318,10 +318,10 @@ const ICONS={
 };
 function renderNav(){
   const tabs=[['vender','Vender'],['pedidos','Pedidos'],['stock','Stock'],['chats','Chats'],S.owner?['duen','Dueño']:['cierre','Cierre']];
-  const pend=S.orders.filter(o=>o.status==='por_entregar').length;
+  const pend=S.orders.filter(o=>o.status==='por_entregar').length,due=dueLeads().length;
   $('#nav').innerHTML=tabs.map(([k,l])=>`<button data-act="tab" data-v="${k}" class="${S.tab===k?'on':''}" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>
-    ${k==='pedidos'&&pend?`<span class="badge">${pend}</span>`:''}${l}</button>`).join('');
+    ${k==='pedidos'&&pend?`<span class="badge">${pend}</span>`:''}${k==='chats'&&due?`<span class="badge">${due}</span>`:''}${l}</button>`).join('');
 }
 function renderHeader(){
   const s=S.settings,ts=s.tasa_ts?new Date(s.tasa_ts):null;
@@ -389,6 +389,7 @@ function renderCheckout(){
   <label class="l">Entrega</label>${chipRow('delivery_method',DELIVS)}
   <label class="l">Pago</label>${chipRow('pay_method',PAYS)}
   <label class="l">Nota (opcional)</label><input class="inp" data-co="note" value="${esc(S.co.note)}" placeholder="Dirección, color, referencia…">
+  <label class="row" style="margin-top:14px;gap:10px;font-weight:600"><input type="checkbox" id="co-paid" ${S.co.paid?'checked':''} style="width:22px;height:22px">Ya verifiqué el pago en la cuenta</label>
   <button class="btn pri big" data-act="co-confirm" type="button" style="margin-top:16px">Registrar venta</button>
   <div class="msg" id="co-msg"></div>
   <button class="btn sm" data-act="cart-clear" type="button" style="margin-top:10px;width:100%">Vaciar carrito</button>`);
@@ -398,14 +399,17 @@ function updateCoTotal(){const ids=Object.keys(S.cart);const t=ids.reduce((a,id)
 async function confirmSale(btn){
   const co=S.co;
   if(!co.customer.trim())return setMsg('#co-msg','Falta el nombre del cliente.','err');
+  co.paid=!!($('#co-paid')&&$('#co-paid').checked);
+  if(!co.paid&&co.pay_method!=='Efectivo $')return setMsg('#co-msg','Primero verifica que el pago llegó a la cuenta y marca la casilla.','err');
   const items=Object.keys(S.cart).map(id=>({product_id:id,qty:S.cart[id],price_bcv:linePrice(id)}));
   if(items.some(i=>!(i.price_bcv>0)))return setMsg('#co-msg','Hay un producto sin precio.','err');
   btn.disabled=true;btn.textContent='Guardando…';
-  const {error}=await sb.rpc('create_order',{p:{customer:co.customer.trim(),phone:co.phone.trim(),city:co.city.trim(),channel:co.channel,delivery_method:co.delivery_method,pay_method:co.pay_method,note:co.note.trim(),items}});
+  const {data:newId,error}=await sb.rpc('create_order',{p:{customer:co.customer.trim(),phone:co.phone.trim(),city:co.city.trim(),channel:co.channel,delivery_method:co.delivery_method,pay_method:co.pay_method,note:co.note.trim(),items}});
   if(error){btn.disabled=false;btn.textContent='Registrar venta';return setMsg('#co-msg',error.message,'err')}
   const total=items.reduce((a,i)=>a+i.qty*i.price_bcv,0);
   const fake={customer:co.customer,phone:co.phone,total_bcv:total,status:'por_entregar',order_items:items.map(i=>({qty:i.qty,name:(prod(i.product_id)||{}).name}))};
   S.cart={};S.co=null;
+  if(S.fromLead){const L=S.chats.find(x=>x.id===S.fromLead);const lg=(L&&Array.isArray(L.log)?L.log.slice():[]).concat([{ts:new Date().toISOString(),text:'Compró'}]);await sb.from('chats').update({status:'compro',order_id:newId||null,next_at:null,log:lg,updated_at:new Date().toISOString()}).eq('id',S.fromLead);S.fromLead=null}
   openModal(`<div style="text-align:center;padding:10px 0"><div style="font-size:44px;color:var(--lime)">✓</div><h1>Venta registrada</h1>
     <p class="muted">${esc(fake.customer)} · $${m2(total)} BCV<br>Ya está en <b>Pedidos → Por entregar</b>.</p></div>
     ${waNum(fake.phone)?`<a class="btn pri big" href="https://wa.me/${waNum(fake.phone)}?text=${encodeURIComponent(waText(fake))}" target="_blank" rel="noopener">Enviar confirmación por WhatsApp</a>`:''}
@@ -537,51 +541,154 @@ async function saveEntry(btn){
   closeModal();toast('Stock actualizado');await loadAll();
 }
 
-/* ---------- CHATS ---------- */
+/* ---------- CHATS / SEGUIMIENTO (CRM) ---------- */
+const NEXT_OPTS=[['1','Mañana'],['2','En 2 días'],['3','En 3 días'],['7','En 1 semana']];
+const CADENCE=[1,2,4];          // días sugeridos tras el 1.º, 2.º y 3.º contacto
+const MAX_TRIES=4;              // al 4.º intento sin respuesta, sugerir descartar
+const leadsOpen=()=>S.chats.filter(c=>c.status==='abierto');
+const dueLeads=()=>{const t=today();return leadsOpen().filter(c=>!c.next_at||c.next_at<=t)};
+const suggestDays=n=>String(CADENCE[Math.min(n,CADENCE.length-1)]||4);
+function followText(c){
+  const n=(c.customer||'').split(' ')[0]||'';const p=c.product_id?((prod(c.product_id)||{}).name||''):'';
+  const k=num(c.attempts);
+  if(k<=0)return`Hola ${n}, te escribe Andrés de Smartbasic. ¿Pudiste ver lo que te mandé${p?' de '+p:''}? Si tienes alguna duda te la respondo por aquí.`;
+  if(k===1)return`Hola ${n}, ¿qué tal? Te aviso que${p?' los '+p:' el producto'} siguen disponibles. ¿Te lo aparto? El envío sale el mismo día.`;
+  if(k===2)return`Hola ${n}, último aviso: quedan pocas unidades${p?' de '+p:''}. Si quieres te lo aparto hoy y me pagas mañana.`;
+  return`Hola ${n}, no te escribo más para no molestarte. Si más adelante lo necesitas, aquí estamos. ¡Saludos!`;
+}
 function vChats(){
-  const ch=S.ch,t=today(),r30=[addDays(t,-29),t];
-  const ls=S.chats.filter(c=>inR(c.day,r30)),v=ls.filter(c=>c.result==='vendio').length;
-  const rs={};ls.filter(c=>c.result==='no_cerro').forEach(c=>{const k=c.reason||'Otro';rs[k]=(rs[k]||0)+1});
-  const keys=Object.keys(rs).sort((a,b)=>rs[b]-rs[a]),mx=keys.length?rs[keys[0]]:1;
-  const ps=S.products.filter(p=>p.active);
-  return`<div class="vh"><h1>Chats</h1><span class="muted sm">Anota cada conversación, venda o no</span></div>
-  <div class="card"><h2>¿Cómo terminó el chat?</h2>
-    <div class="big3">${[['vendio','Compró'],['no_cerro','No compró'],['seguimiento','Seguimiento']].map(([k,l])=>`<button class="${ch.result===k?'on':''}" data-act="ch-res" data-v="${k}" type="button">${l}</button>`).join('')}</div>
+  const tab=S.ctab||'seg',due=dueLeads().length,open=leadsOpen().length;
+  const tabs=[['seg','Seguimientos'+(due?' ('+due+')':'')],['new','Registrar chat'],['res','Resultados']];
+  const body={seg:cSeg,new:cNew,res:cRes}[tab]();
+  return`<div class="vh"><h1>Chats</h1><span class="muted sm">${open} en seguimiento · ${due} para hoy</span></div>
+  <div class="chips">${tabs.map(([k,l])=>`<button class="chip ${tab===k?'on':''}" data-act="ctab" data-v="${k}" type="button">${esc(l)}</button>`).join('')}</div>${body}`;
+}
+function leadCard(c,isDue){
+  const id=esc(c.id),t=today(),k=num(c.attempts);
+  const late=c.next_at&&c.next_at<t?Math.round((new Date(t)-new Date(c.next_at))/864e5):0;
+  const p=c.product_id?((prod(c.product_id)||{}).name||''):'';
+  const n=waNum(c.phone);
+  const last=(Array.isArray(c.log)&&c.log.length)?c.log[c.log.length-1]:null;
+  return`<article class="card oc"><div class="top"><div style="min-width:0"><div class="nm">${esc(c.customer||'Sin nombre')}</div>
+    <div class="xs muted">${esc(c.phone||'sin teléfono')}${p?' · '+esc(p):''} · ${esc(c.channel||'')}</div></div>
+    <span class="tag ${late?'t-anulado':isDue?'t-por_entregar':'t-en_ruta'}">${late?'Atrasado '+late+'d':isDue?'Hoy':'El '+dshort(c.next_at)}</span></div>
+    <div class="items"><span class="xs muted">En lo que quedaron:</span><br>${esc(c.note||'—')}</div>
+    <div class="xs muted">${k} ${k===1?'contacto':'contactos'} · desde el ${dshort(c.day)}${last?' · último '+dshort((last.ts||'').slice(0,10)):''}</div>
+    ${k>=MAX_TRIES?'<div class="banner" style="margin:8px 0 0;padding:8px 10px">Ya van '+k+' intentos. Mejor descártalo o dale una última oportunidad.</div>':''}
+    <div class="acts">${n?`<a class="btn sm" href="https://wa.me/${n}?text=${encodeURIComponent(followText(c))}" target="_blank" rel="noopener">WhatsApp</a>`:''}
+      <button class="btn sm" data-act="l-touch" data-id="${id}" type="button">Ya le escribí</button>
+      <button class="btn sm pri" data-act="l-won" data-id="${id}" type="button">Compró</button>
+      <button class="btn sm danger" data-act="l-lost" data-id="${id}" type="button">Descartar</button></div></article>`;
+}
+function cSeg(){
+  const t=today(),open=leadsOpen().slice().sort((a,b)=>(a.next_at||'0000').localeCompare(b.next_at||'0000'));
+  const due=open.filter(c=>!c.next_at||c.next_at<=t),later=open.filter(c=>c.next_at&&c.next_at>t);
+  if(!open.length)return emptyBox('Nadie en seguimiento','Cuando un chat termine en “Lo va a pensar”, regístralo y aparece aquí con su fecha.');
+  return`${due.length?`<h2 style="margin:4px 0 10px">Para hoy (${due.length})</h2>${due.map(c=>leadCard(c,true)).join('')}`:'<div class="banner" style="border-color:#1d4a2c;background:#0e1f15;color:var(--ok)">Al día: no hay seguimientos pendientes para hoy.</div>'}
+  ${later.length?`<h2 style="margin:16px 0 10px">Próximos (${later.length})</h2>${later.map(c=>leadCard(c,false)).join('')}`:''}
+  <div class="xs muted" style="margin-top:6px">Ritmo sugerido: escribir al día siguiente, luego a los 2 días y luego a los 4. Al 4.º intento sin respuesta, descartar.</div>`;
+}
+function cNew(){
+  const ch=S.ch,ps=S.products.filter(p=>p.active);
+  const needContact=ch.result==='seguimiento';
+  return`<div class="card"><h2>¿Cómo terminó el chat?</h2>
+    <div class="big3">${[['vendio','Compró'],['seguimiento','Lo va a pensar'],['no_cerro','No compró']].map(([k,l])=>`<button class="${ch.result===k?'on':''}" data-act="ch-res" data-v="${k}" type="button">${l}</button>`).join('')}</div>
     ${ch.result==='no_cerro'?`<label class="l">¿Por qué no compró?</label><div class="chips" style="flex-wrap:wrap">${REASONS.map(x=>`<button class="chip ${ch.reason===x?'on':''}" data-act="ch-reason" data-v="${esc(x)}" type="button">${esc(x)}</button>`).join('')}</div>`:''}
+    <div class="g2"><div><label class="l">Nombre${needContact?' *':''}</label><input class="inp" data-ch="customer" value="${esc(ch.customer||'')}" placeholder="Nombre del cliente"></div>
+    <div><label class="l">WhatsApp${needContact?' *':''}</label><input class="inp" data-ch="phone" inputmode="tel" value="${esc(ch.phone||'')}" placeholder="0412 1234567"></div></div>
     <div class="g2 st"><div><label class="l">Canal</label><select class="inp" data-ch="channel">${CHANNELS.map(x=>`<option ${ch.channel===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
     <div><label class="l">Producto</label><select class="inp" data-ch="product_id"><option value="">Otro / no dijo</option>${ps.map(p=>`<option value="${esc(p.id)}" ${ch.product_id===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div></div>
-    <label class="l">Nota</label><input class="inp" data-ch="note" value="${esc(ch.note)}" placeholder="Qué preguntó o qué le frenó">
+    <label class="l">${needContact?'¿En qué quedaron? *':'Nota'}</label><input class="inp" data-ch="note" value="${esc(ch.note)}" placeholder="${needContact?'Ej: le pareció bien, cobra el viernes':'Qué preguntó o qué le frenó'}">
+    ${needContact?`<label class="l">¿Cuándo le escribimos de nuevo?</label><div class="chips">${NEXT_OPTS.map(([d,l])=>`<button class="chip ${(ch.next||'1')===d?'on':''}" data-act="ch-next" data-v="${d}" type="button">${l}</button>`).join('')}</div>`:''}
     <button class="btn pri big" data-act="ch-save" type="button" style="margin-top:14px">Guardar chat</button><div class="msg" id="ch-msg"></div>
     ${ch.result==='vendio'?'<div class="xs muted" style="margin-top:6px">Si compró, registra también la venta en Vender.</div>':''}
-  </div>
-  <div class="kpis">${kpi('Chats · 30 días',ls.length,'')}${kpi('Compraron',v,ls.length?Math.round(v/ls.length*100)+'% de cierre':'','lime')}${kpi('Seguimiento',ls.filter(c=>c.result==='seguimiento').length,'escríbeles mañana')}</div>
-  <div class="card"><h2>Por qué no compran</h2>${keys.length?keys.map(k=>`<div class="rb"><span>${esc(k)}</span><div class="bg"><i style="width:${Math.round(rs[k]/mx*100)}%"></i></div><span class="c">${rs[k]}</span></div>`).join(''):emptyBox('Todavía sin datos','Cada “No compró” con su motivo aparece aquí.')}</div>
-  ${guion()}
-  <div class="card"><h2>Últimos chats</h2>${S.chats.slice(0,25).map(c=>`<div class="ln"><div><b>${esc(c.result==='vendio'?'Compró':c.result==='no_cerro'?'No compró · '+(c.reason||''):'Seguimiento')}</b><div class="xs muted">${dshort(c.day)} ${hhmm(c.created_at)} · ${esc(c.channel||'')}${c.product_id?' · '+esc((prod(c.product_id)||{}).name||''):''}${c.note?' · '+esc(c.note):''}</div></div></div>`).join('')||emptyBox('Sin chats todavía','')}</div>`;
+  </div>${guion()}`;
+}
+function cRes(){
+  const t=today(),r30=[addDays(t,-29),t],ls=S.chats.filter(c=>inR(c.day,r30));
+  const won=ls.filter(c=>c.status==='compro').length,lost=ls.filter(c=>c.status==='descartado').length,open=ls.filter(c=>c.status==='abierto').length;
+  const rs={};ls.filter(c=>c.status==='descartado').forEach(c=>{const k=c.reason||'Otro';rs[k]=(rs[k]||0)+1});
+  const keys=Object.keys(rs).sort((a,b)=>rs[b]-rs[a]),mx=keys.length?rs[keys[0]]:1;
+  const fromFollow=ls.filter(c=>c.status==='compro'&&num(c.attempts)>0).length;
+  return`<div class="kpis">${kpi('Chats · 30 días',ls.length,'')}${kpi('Compraron',won,ls.length?Math.round(won/ls.length*100)+'% de cierre':'','lime')}${kpi('En seguimiento',open,fromFollow+' compraron tras seguimiento')}</div>
+  <div class="card"><h2>Por qué no compran</h2>${keys.length?keys.map(k=>`<div class="rb"><span>${esc(k)}</span><div class="bg"><i style="width:${Math.round(rs[k]/mx*100)}%"></i></div><span class="c">${rs[k]}</span></div>`).join(''):emptyBox('Todavía sin datos','Cada chat descartado con su motivo aparece aquí.')}</div>
+  <div class="card"><h2>Últimos chats</h2>${S.chats.slice(0,30).map(c=>`<div class="ln"><div><b>${esc(c.customer||'Sin nombre')}</b> <span class="xs muted">· ${esc(c.status==='compro'?'Compró':c.status==='descartado'?'Descartado'+(c.reason?' · '+c.reason:''):'En seguimiento')}</span><div class="xs muted">${dshort(c.day)} · ${esc(c.channel||'')}${c.product_id?' · '+esc((prod(c.product_id)||{}).name||''):''}${c.note?' · '+esc(c.note):''}</div></div></div>`).join('')||emptyBox('Sin chats todavía','')}</div>`;
 }
 function guion(){return`<details class="gu"><summary>Guion de venta</summary>
+  <p class="xs muted">Versión 1. Se ajusta cada semana con lo que digan los chats (mira Resultados → Por qué no compran).</p>
   <ol>
-  <li><b>Saluda y pregunta.</b> “Hola, soy Andrés de Smartbasic. ¿Cuál te interesa y para qué lo vas a usar?”</li>
-  <li><b>Califica.</b> “¿Es para ti o para regalar? ¿En qué ciudad estás?”</li>
-  <li><b>Recomienda uno solo</b> y di también lo que NO hace. Eso da confianza.</li>
-  <li><b>Precio y envío.</b> “Sale en $25 a tasa BCV. Si pagas en USDT o Zelle te sale en [ver total]. Delivery en tu zona o MRW a toda Venezuela.”</li>
-  <li><b>Cierra.</b> “¿Te lo aparto? Pásame nombre, teléfono y dirección y te mando los datos de pago.”</li>
-  <li><b>Suma algo.</b> “¿Le agregamos el forro o el cargador? El envío te sale igual.”</li>
+  <li><b>Responde en menos de 5 minutos.</b> Un chat de anuncio se enfría rápido. “¡Hola! Soy Andrés de Smartbasic 👋 ¿Cuál te interesó?”</li>
+  <li><b>Pregunta para qué es.</b> “¿Es para ti o para regalar? ¿Para entrenar, el trabajo, el día a día?” Escucha antes de vender.</li>
+  <li><b>Recomienda uno solo</b> y di también lo que NO hace. “Te recomiendo los AirPods Pro 2: cancelación de ruido y aguantan sudor. No son para nadar.”</li>
+  <li><b>Da el precio completo de una vez.</b> “Salen en $25 a tasa BCV (Bs. X). Si pagas en USDT o Zelle, son X. Delivery hoy en tu zona o MRW a toda Venezuela.”</li>
+  <li><b>Cierra con una pregunta fácil.</b> “¿Te lo aparto? Pásame nombre, teléfono y dirección y te mando los datos de pago.”</li>
+  <li><b>Suma algo al final.</b> “¿Le agregamos el forro por $6? El envío te sale igual.”</li>
+  <li><b>Si no cierra hoy:</b> regístralo como “Lo va a pensar”, con lo que te dijo y la fecha para volver a escribirle.</li>
   </ol>
-  <h2 style="margin-top:14px">Si dicen…</h2>
-  <div class="q"><b>“Está caro.”</b> Muestra el precio en USDT/Zelle (sale menos) y ofrece el combo con forro.</div>
-  <div class="q"><b>“¿Son originales?”</b> Di la verdad: el nivel de calidad (AAA o top quality), qué hacen bien y qué no. Nunca digas que son Apple originales si no lo son.</div>
-  <div class="q"><b>“¿Y si no llega?”</b> Mandamos foto del paquete y número de guía MRW el mismo día.</div>
-  <div class="q"><b>“Lo pienso.”</b> Márcalo como Seguimiento y escríbele al día siguiente.</div>
+  <h2 style="margin-top:14px">Si te dicen…</h2>
+  <div class="q"><b>“Está caro.”</b> “Te entiendo. Si pagas en USDT o Zelle te sale en X. Y te lo llevo hoy mismo.” No bajes el precio a la primera.</div>
+  <div class="q"><b>“¿Son originales?”</b> Di la verdad: el nivel de calidad (AAA o top quality), qué hacen bien y qué no. Nunca digas que son Apple originales.</div>
+  <div class="q"><b>“¿Y si no llega / si sale malo?”</b> “Te mando foto del paquete y la guía MRW el mismo día. Si falla, lo vemos por aquí mismo.”</div>
+  <div class="q"><b>“Déjame pensarlo.”</b> “Claro. ¿Qué te hace dudar: el precio, el envío o el modelo?” Anota la respuesta y la fecha para escribirle.</div>
+  <div class="q"><b>“¿Tienen tienda?”</b> “Trabajamos por delivery y MRW. Si prefieres, coordinamos entrega en un punto.”</div>
   </details>`}
 async function saveChat(btn){
   const ch=S.ch;if(!ch.result)return setMsg('#ch-msg','Elige cómo terminó el chat.','err');
   if(ch.result==='no_cerro'&&!ch.reason)return setMsg('#ch-msg','Elige el motivo.','err');
+  const isF=ch.result==='seguimiento';
+  if(isF&&(!String(ch.customer||'').trim()||!String(ch.phone||'').trim()||!ch.note.trim()))return setMsg('#ch-msg','Para el seguimiento pon nombre, WhatsApp y en qué quedaron.','err');
+  const status=ch.result==='vendio'?'compro':ch.result==='no_cerro'?'descartado':'abierto';
   btn.disabled=true;
-  const r=await sb.from('chats').insert({channel:ch.channel,product_id:ch.product_id||null,result:ch.result,reason:ch.result==='no_cerro'?ch.reason:null,note:ch.note.trim()||null});
+  const r=await sb.from('chats').insert({channel:ch.channel,product_id:ch.product_id||null,result:ch.result,reason:ch.result==='no_cerro'?ch.reason:null,note:ch.note.trim()||null,
+    customer:String(ch.customer||'').trim()||null,phone:String(ch.phone||'').trim()||null,status,next_at:isF?addDays(today(),num(ch.next||'1')):null,
+    log:ch.note.trim()?[{ts:new Date().toISOString(),text:ch.note.trim()}]:[]});
   btn.disabled=false;
   if(r.error)return setMsg('#ch-msg',r.error.message,'err');
-  S.ch={result:'',reason:'',channel:ch.channel,product_id:'',note:''};toast('Chat guardado');await loadAll();
+  S.ch={result:'',reason:'',channel:ch.channel,product_id:'',note:'',customer:'',phone:'',next:'1'};
+  toast(isF?'Guardado en Seguimientos':'Chat guardado');if(isF)S.ctab='seg';await loadAll();
+}
+function openTouch(id){
+  const c=S.chats.find(x=>x.id===id);if(!c)return;
+  S.touch={id,note:'',next:suggestDays(num(c.attempts))};
+  renderTouch();
+}
+function renderTouch(){
+  const c=S.chats.find(x=>x.id===S.touch.id);if(!c)return closeModal();
+  openModal(`<div class="mhd"><h1>${esc(c.customer||'Seguimiento')}</h1><button class="x" data-act="m-close" type="button">×</button></div>
+  <p class="xs muted">Antes: ${esc(c.note||'—')}</p>
+  <label class="l">¿Qué te respondió? / ¿En qué quedaron ahora?</label><input class="inp" id="tc-note" value="${esc(S.touch.note)}" placeholder="Ej: no respondió · dice que cobra el viernes">
+  <label class="l">Próximo contacto</label><div class="chips">${NEXT_OPTS.map(([d,l])=>`<button class="chip ${S.touch.next===d?'on':''}" data-act="tc-next" data-v="${d}" type="button">${l}</button>`).join('')}</div>
+  <button class="btn pri big" data-act="tc-save" type="button" style="margin-top:14px">Guardar</button><div class="msg" id="tc-msg"></div>`);
+}
+async function saveTouch(btn){
+  const c=S.chats.find(x=>x.id===S.touch.id);if(!c)return;
+  const note=($('#tc-note').value||'').trim()||'Sin respuesta';
+  const log=(Array.isArray(c.log)?c.log.slice():[]).concat([{ts:new Date().toISOString(),text:note}]);
+  btn.disabled=true;
+  const r=await sb.from('chats').update({note,log,attempts:num(c.attempts)+1,next_at:addDays(today(),num(S.touch.next)),updated_at:new Date().toISOString()}).eq('id',c.id);
+  btn.disabled=false;if(r.error)return setMsg('#tc-msg',r.error.message,'err');
+  closeModal();toast('Seguimiento actualizado');await loadAll();
+}
+function openLost(id){
+  S.lost={id,reason:''};
+  openModal(`<div class="mhd"><h1>Descartar</h1><button class="x" data-act="m-close" type="button">×</button></div>
+  <label class="l">¿Por qué?</label><div class="chips" style="flex-wrap:wrap" id="lost-chips">${REASONS.concat(['No respondió']).map(x=>`<button class="chip" data-act="lost-r" data-v="${esc(x)}" type="button">${esc(x)}</button>`).join('')}</div>
+  <div class="msg" id="lost-msg"></div>`);
+}
+async function saveLost(reason){
+  const c=S.chats.find(x=>x.id===S.lost.id);if(!c)return;
+  const log=(Array.isArray(c.log)?c.log.slice():[]).concat([{ts:new Date().toISOString(),text:'Descartado: '+reason}]);
+  const r=await sb.from('chats').update({status:'descartado',reason,log,next_at:null,updated_at:new Date().toISOString()}).eq('id',c.id);
+  if(r.error)return setMsg('#lost-msg',r.error.message,'err');
+  closeModal();toast('Descartado');await loadAll();
+}
+function startWon(id){
+  const c=S.chats.find(x=>x.id===id);if(!c)return;
+  S.fromLead=id;
+  S.co={customer:c.customer||'',phone:c.phone||'',city:'',channel:c.channel||CHANNELS[0],delivery_method:DELIVS[0],pay_method:PAYS[0],note:'',prices:{}};
+  if(c.product_id&&prod(c.product_id)&&avail(prod(c.product_id))>0&&!S.cart[c.product_id])S.cart[c.product_id]=1;
+  S.tab='vender';render();
+  if(Object.keys(S.cart).length)openCheckout();else toast('Elige el producto que compró');
 }
 
 /* ---------- CIERRE DEL DÍA ---------- */
@@ -597,7 +704,8 @@ function dayReport(){
 3) Facturado: $${m2(tb)} BCV (≈ ${m2(tb/f)} USDT)
 ${Object.keys(byPay).map(k=>'   · '+k+': $'+m2(byPay[k])).join('\n')}
 4) Entregadas: ${os.filter(o=>o.status==='entregado').length} · En ruta: ${S.orders.filter(o=>o.status==='en_ruta').length} · Por entregar: ${S.orders.filter(o=>o.status==='por_entregar').length}
-5) Por reponer: ${low.length?low.join(', '):'nada'}`};
+5) Por reponer: ${low.length?low.join(', '):'nada'}
+6) Seguimientos pendientes: ${dueLeads().length} para hoy · ${leadsOpen().length} abiertos`};
 }
 function vCierre(){
   const r=dayReport(),own=waNum(S.settings.owner_whatsapp);
@@ -717,7 +825,7 @@ const ACT={
   'co-dec':b=>{const id=b.dataset.id;S.cart[id]--;if(S.cart[id]<=0)delete S.cart[id];renderCheckout();if(!Object.keys(S.cart).length)render()},
   'co-chip':b=>{S.co[b.dataset.f]=b.dataset.v;renderCheckout()},
   'co-confirm':b=>confirmSale(b),
-  'cart-clear':()=>{S.cart={};S.co=null;closeModal();render()},
+  'cart-clear':()=>{S.cart={};S.co=null;S.fromLead=null;closeModal();render()},
   'm-close':()=>{closeModal();render()},
   ost:b=>{S.ost=b.dataset.v;render()},
   'o-route':b=>{const id=b.dataset.id,c=$('#cr-'+id);setOrder(id,{status:'en_ruta',courier:c?c.value:null})},
@@ -733,6 +841,14 @@ const ACT={
   'ch-res':b=>{S.ch.result=b.dataset.v;if(S.ch.result!=='no_cerro')S.ch.reason='';render()},
   'ch-reason':b=>{S.ch.reason=b.dataset.v;render()},
   'ch-save':b=>saveChat(b),
+  'ch-next':b=>{S.ch.next=b.dataset.v;render()},
+  ctab:b=>{S.ctab=b.dataset.v;render()},
+  'l-touch':b=>openTouch(b.dataset.id),
+  'tc-next':b=>{S.touch.note=($('#tc-note')||{}).value||'';S.touch.next=b.dataset.v;renderTouch()},
+  'tc-save':b=>saveTouch(b),
+  'l-lost':b=>openLost(b.dataset.id),
+  'lost-r':b=>saveLost(b.dataset.v),
+  'l-won':b=>startWon(b.dataset.id),
   'rep-copy':()=>copyText(dayReport().txt),
   dtab:b=>{S.dtab=b.dataset.v;S.arm=null;render()},
   per:b=>{S.period=b.dataset.v;render()},
@@ -754,6 +870,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='co-paid'&&S.co){S.co.paid=t.checked}
   if(t.dataset.ch){S.ch[t.dataset.ch]=t.value}
   if(t.id==='pf-file'&&t.files&&t.files[0]){
     S.pendingFile=t.files[0];const u=URL.createObjectURL(S.pendingFile);
