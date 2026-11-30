@@ -1,0 +1,4 @@
+-- Tasas automáticas (ya instalado en Supabase el 29 nov 2026).
+-- Cada 15 min: BCV oficial (ve.dolarapi.com) y USDT de Binance P2P (mediana, Pago Móvil).
+-- Si Binance falla, usa el paralelo de DolarAPI y marca tasa_fuente = 'paralelo'.
+-- Ver funciones rates_request() y rates_apply() y los jobs 'tasas-pedir' / 'tasas-guardar' en pg_cron.

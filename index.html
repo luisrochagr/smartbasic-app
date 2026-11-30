@@ -44,6 +44,9 @@ header{position:sticky;top:0;z-index:10;background:rgba(11,12,13,.94);backdrop-f
 .hd .logo{margin-right:auto}.hd .word{font-size:17px}.hd .mark{width:28px;height:28px;font-size:16px}
 .pill{font:500 11px 'JetBrains Mono',monospace;border:1px solid var(--line);border-radius:99px;padding:5px 9px;color:var(--mute);background:var(--card);white-space:nowrap}
 .pill.lime{color:var(--lime);border-color:#3a4a14}.pill.warn{color:var(--amber);border-color:#5a4210}
+.pill.rate{font-size:12px;padding:6px 10px}.pill .rl{color:var(--mute);font-size:10px}.pill .rs{color:var(--line)}
+.rateupd{max-width:860px;margin:0 auto;padding:0 14px 6px;text-align:right;font:500 10px 'JetBrains Mono',monospace;color:var(--mute)}
+@media(max-width:420px){.hd .word{display:none}}
 main{padding:14px 0 calc(var(--nav) + 90px + env(safe-area-inset-bottom))}
 nav.bn{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(15,16,18,.97);border-top:1px solid var(--line);display:flex;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
 nav.bn button{flex:1;background:none;border:0;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 2px;font-size:11px;font-weight:600;cursor:pointer}
@@ -184,7 +187,7 @@ pre.rep{background:var(--card2);border:1px solid var(--line);border-radius:12px;
     <div class="logo"><div class="mark">S</div><div class="word">smartbas<b>i</b>c</div></div>
     <span class="pill" id="rate"></span>
     <button class="pill" id="logout" type="button" title="Salir">Salir</button>
-  </div></header>
+  </div><div class="rateupd" id="rateupd"></div></header>
   <main class="wrap" id="main"></main>
   <div id="cartbar"></div>
   <nav class="bn" id="nav"></nav>
@@ -321,9 +324,13 @@ function renderNav(){
     ${k==='pedidos'&&pend?`<span class="badge">${pend}</span>`:''}${l}</button>`).join('');
 }
 function renderHeader(){
-  const t=today(),stale=S.settings.tasa_fecha&&S.settings.tasa_fecha<t;
-  const r=$('#rate');r.textContent='1 USDT = '+factor().toFixed(3)+' $BCV';r.className='pill '+(stale?'warn':'lime');
-  r.title=stale?'La tasa es del '+S.settings.tasa_fecha:'Tasa al día';
+  const s=S.settings,ts=s.tasa_ts?new Date(s.tasa_ts):null;
+  const old=!ts||(Date.now()-ts.getTime())>3*3600e3;
+  const r=$('#rate');
+  r.innerHTML='<span class="rl">BCV</span> '+esc(m2(s.tasa_bcv))+' <span class="rs">·</span> <span class="rl">USDT</span> '+esc(m2(s.tasa_usdt));
+  r.className='pill rate '+(old?'warn':'lime');
+  r.title=(ts?'Actualizada '+ts.toLocaleString('es-VE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'Sin actualizar')+(s.tasa_fuente==='paralelo'?' · USDT de respaldo (paralelo)':s.tasa_fuente==='binance'?' · USDT de Binance P2P':'');
+  const u=$('#rateupd');if(u)u.textContent=ts?('Tasas '+hhmm(s.tasa_ts)+(s.tasa_fuente==='paralelo'?' · USDT respaldo':'')):'';
 }
 function render(){
   if(!S.session){$('#app').classList.add('hide');$('#login').classList.remove('hide');return}
@@ -662,8 +669,7 @@ function dConfig(){
   return`<div class="card"><h2>Tasas del día</h2>
     <div class="g2"><div><label class="l">Dólar BCV (Bs.)</label><input class="inp" id="cf-bcv" type="number" step="0.01" inputmode="decimal" value="${esc(s.tasa_bcv)}"></div>
     <div><label class="l">USDT Binance (Bs.)</label><input class="inp" id="cf-usdt" type="number" step="0.01" inputmode="decimal" value="${esc(s.tasa_usdt)}"></div></div>
-    <div class="xs muted" style="margin-top:8px">Última actualización: ${esc(s.tasa_fecha||'—')}. Factor: 1 USDT = ${factor().toFixed(4)} $BCV.</div>
-    <button class="btn sm" data-act="cf-fetch" type="button" style="margin-top:10px">Traer tasas de internet</button></div>
+    <div class="xs muted" style="margin-top:8px">Se actualizan solas cada 15 minutos (BCV oficial y USDT de Binance P2P con Pago Móvil). Última: ${s.tasa_ts?esc(new Date(s.tasa_ts).toLocaleString('es-VE')):'—'}${s.tasa_fuente==='paralelo'?' · USDT de respaldo (paralelo)':''}. Factor: 1 USDT = ${factor().toFixed(4)} $BCV. Solo cámbialas a mano si algo está mal: la próxima actualización las vuelve a poner.</div></div>
   <div class="card"><h2>Metas</h2><div class="g2">
     <div><label class="l">Meta base USDT</label><input class="inp" id="cf-mb" type="number" inputmode="decimal" value="${esc(s.meta_base)}"></div>
     <div><label class="l">Techo USDT</label><input class="inp" id="cf-mt" type="number" inputmode="decimal" value="${esc(s.meta_techo)}"></div>
