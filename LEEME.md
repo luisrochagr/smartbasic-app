@@ -11,7 +11,7 @@ Son 4 pasos. Toma unos 20 minutos la primera vez.
 ## 2. Crear los dos usuarios (los PIN)
 Menú → **Authentication** → **Users** → **Add user** → **Create new user**:
 - Email `dueno@smartbasic.app`, contraseña = tu PIN (6 dígitos o más). Marca **Auto Confirm User**.
-- Email `vendedor@smartbasic.app`, contraseña = el PIN de Andrés. Marca **Auto Confirm User**.
+- Email `andres@smartbasic.app`, contraseña = el PIN de Andrés. Marca **Auto Confirm User**.
 
 Para cambiar un PIN después: en esa misma lista, los tres puntos del usuario → **Reset password** no sirve con correos falsos; mejor borra el usuario y créalo de nuevo con el mismo correo.
 

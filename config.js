@@ -7,5 +7,5 @@ window.SB_CONFIG = {
   // Los dos usuarios que creas en Supabase → Authentication → Users.
   // El PIN de cada uno es su contraseña (mínimo 6 dígitos).
   ownerEmail: 'dueno@smartbasic.app',
-  sellerEmail: 'vendedor@smartbasic.app'
+  sellerEmail: 'andres@smartbasic.app'
 };
