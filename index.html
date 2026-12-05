@@ -220,6 +220,8 @@ const safeUrl=u=>typeof u==='string'&&u.startsWith('https://')?u:'';
 const ST={por_entregar:'Por entregar',en_ruta:'En ruta',entregado:'Entregado',anulado:'Anulado'};
 const REASONS=['Precio','Envío','Desconfianza','Solo curioso','Sin stock','Otro'];
 const CHANNELS=['Meta ads','Instagram','Referido','WhatsApp directo'];
+const SOURCES=['Anuncio','Instagram (sin anuncio)','Me recomendaron','Estados de WhatsApp','Otro'];
+const igUser=t=>String(t||'').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,'').replace(/[/?#].*$/,'').replace(/^@+/,'').trim();
 const DELIVS=['Delivery local','MRW','Retiro en oficina'];
 const PAYS=['Pago móvil (Bs)','USDT / Zelle','Efectivo $'];
 const CATS=['Audio','Relojes','Carga','Accesorios','Forros','Otros'];
@@ -234,7 +236,7 @@ const sb=window.supabase.createClient(C.url,C.anonKey,{auth:{persistSession:true
 const S={session:null,owner:false,role:'seller',tab:'vender',
   products:[],stock:{},costs:{},settings:{},orders:[],chats:[],expenses:[],
   cart:{},co:null,cat:'Todos',q:'',ost:'por_entregar',oq:'',period:'mes',dtab:'resumen',
-  ch:{result:'',reason:'',channel:'Meta ads',product_id:'',note:'',customer:'',phone:'',next:'1'},ctab:'seg',touch:null,lost:null,fromLead:null,
+  ch:{result:'',reason:'',channel:'Meta ads',product_id:'',note:'',customer:'',phone:'',instagram:'',source:'Anuncio',next:'1'},ctab:'seg',touch:null,lost:null,fromLead:null,
   arm:null,loaded:false,err:''};
 
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.remove('hide');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.add('hide'),2400)}
@@ -571,11 +573,11 @@ const dueLeads=()=>{const t=today();return leadsOpen().filter(c=>!c.next_at||c.n
 const suggestDays=n=>String(CADENCE[Math.min(n,CADENCE.length-1)]||4);
 function followText(c){
   const n=(c.customer||'').split(' ')[0]||'';const p=c.product_id?((prod(c.product_id)||{}).name||''):'';
-  const k=num(c.attempts);
-  if(k<=0)return`Hola ${n}, te escribe Andrés de Smartbasic. ¿Pudiste ver lo que te mandé${p?' de '+p:''}? Si tienes alguna duda te la respondo por aquí.`;
-  if(k===1)return`Hola ${n}, ¿qué tal? Te aviso que${p?' los '+p:' el producto'} siguen disponibles. ¿Te lo aparto? El envío sale el mismo día.`;
-  if(k===2)return`Hola ${n}, último aviso: quedan pocas unidades${p?' de '+p:''}. Si quieres te lo aparto hoy y me pagas mañana.`;
-  return`Hola ${n}, no te escribo más para no molestarte. Si más adelante lo necesitas, aquí estamos. ¡Saludos!`;
+  const k=num(c.attempts);const lo=p?'los '+p:'lo que te mostré';const hi=n?n+', ':'';
+  if(k<=0)return`${hi}¿sigues buscando ${lo} o ya los conseguiste?`;
+  if(k===1)return`${hi}pregunta rápida, respóndeme solo con el número:\n1️⃣ Te lo aparto y sale mañana\n2️⃣ Espero a que cobres (dime qué día)\n3️⃣ Ya no me interesa`;
+  if(k===2)return`${hi}¿te aparto ${p?'los '+p:'el tuyo'}, sí o no? 😅`;
+  return`${hi}cierro tu chat hoy para no molestarte más. Si todavía lo quieres, respóndeme «SÍ» y te lo guardo 🙌`;
 }
 function vChats(){
   const tab=S.ctab||'seg',due=dueLeads().length,open=leadsOpen().length;
@@ -588,15 +590,15 @@ function leadCard(c,isDue){
   const id=esc(c.id),t=today(),k=num(c.attempts);
   const late=c.next_at&&c.next_at<t?Math.round((new Date(t)-new Date(c.next_at))/864e5):0;
   const p=c.product_id?((prod(c.product_id)||{}).name||''):'';
-  const n=waNum(c.phone);
+  const n=waNum(c.phone),ig=igUser(c.instagram);
   const last=(Array.isArray(c.log)&&c.log.length)?c.log[c.log.length-1]:null;
   return`<article class="card oc"><div class="top"><div style="min-width:0"><div class="nm">${esc(c.customer||'Sin nombre')}</div>
-    <div class="xs muted">${esc(c.phone||'sin teléfono')}${p?' · '+esc(p):''} · ${esc(c.channel||'')}</div></div>
+    <div class="xs muted">${[c.phone?esc(c.phone):'',ig?'@'+esc(ig):''].filter(Boolean).join(' · ')||'sin contacto'}${p?' · '+esc(p):''} · ${esc(c.channel||'')}</div></div>
     <span class="tag ${late?'t-anulado':isDue?'t-por_entregar':'t-en_ruta'}">${late?'Atrasado '+late+'d':isDue?'Hoy':'El '+dshort(c.next_at)}</span></div>
     <div class="items"><span class="xs muted">En lo que quedaron:</span><br>${esc(c.note||'—')}</div>
     <div class="xs muted">${k} ${k===1?'contacto':'contactos'} · desde el ${dshort(c.day)}${last?' · último '+dshort((last.ts||'').slice(0,10)):''}</div>
     ${k>=MAX_TRIES?'<div class="banner" style="margin:8px 0 0;padding:8px 10px">Ya van '+k+' intentos. Mejor descártalo o dale una última oportunidad.</div>':''}
-    <div class="acts">${n?`<a class="btn sm" href="https://wa.me/${n}?text=${encodeURIComponent(followText(c))}" target="_blank" rel="noopener">WhatsApp</a>`:''}
+    <div class="acts">${n?`<a class="btn sm" href="https://wa.me/${n}?text=${encodeURIComponent(followText(c))}" target="_blank" rel="noopener">WhatsApp</a>`:''}${ig?`<button class="btn sm" data-act="l-ig" data-id="${id}" type="button">Instagram</button>`:''}
       <button class="btn sm" data-act="l-touch" data-id="${id}" type="button">Ya le escribí</button>
       <button class="btn sm pri" data-act="l-won" data-id="${id}" type="button">Compró</button>
       <button class="btn sm danger" data-act="l-lost" data-id="${id}" type="button">Descartar</button></div></article>`;
@@ -616,7 +618,10 @@ function cNew(){
     <div class="big3">${[['vendio','Compró'],['seguimiento','Lo va a pensar'],['no_cerro','No compró']].map(([k,l])=>`<button class="${ch.result===k?'on':''}" data-act="ch-res" data-v="${k}" type="button">${l}</button>`).join('')}</div>
     ${ch.result==='no_cerro'?`<label class="l">¿Por qué no compró?</label><div class="chips" style="flex-wrap:wrap">${REASONS.map(x=>`<button class="chip ${ch.reason===x?'on':''}" data-act="ch-reason" data-v="${esc(x)}" type="button">${esc(x)}</button>`).join('')}</div>`:''}
     <div class="g2"><div><label class="l">Nombre${needContact?' *':''}</label><input class="inp" data-ch="customer" value="${esc(ch.customer||'')}" placeholder="Nombre del cliente"></div>
-    <div><label class="l">WhatsApp${needContact?' *':''}</label><input class="inp" data-ch="phone" inputmode="tel" value="${esc(ch.phone||'')}" placeholder="0412 1234567"></div></div>
+    <div><label class="l">WhatsApp</label><input class="inp" data-ch="phone" inputmode="tel" value="${esc(ch.phone||'')}" placeholder="0412 1234567"></div></div>
+    <div class="g2 st"><div><label class="l">Instagram</label><input class="inp" data-ch="instagram" autocapitalize="off" autocorrect="off" value="${esc(ch.instagram||'')}" placeholder="@usuario"></div>
+    <div><label class="l">¿Cómo nos conoció?</label><select class="inp" data-ch="source">${SOURCES.map(x=>`<option ${ch.source===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div></div>
+    ${needContact?'<div class="xs muted" style="margin-top:4px">Para el seguimiento basta con el WhatsApp <b>o</b> el @ de Instagram.</div>':''}
     <div class="g2 st"><div><label class="l">Canal</label><select class="inp" data-ch="channel">${CHANNELS.map(x=>`<option ${ch.channel===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
     <div><label class="l">Producto</label><select class="inp" data-ch="product_id"><option value="">Otro / no dijo</option>${ps.map(p=>`<option value="${esc(p.id)}" ${ch.product_id===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div></div>
     <label class="l">${needContact?'¿En qué quedaron? *':'Nota'}</label><input class="inp" data-ch="note" value="${esc(ch.note)}" placeholder="${needContact?'Ej: le pareció bien, cobra el viernes':'Qué preguntó o qué le frenó'}">
@@ -633,13 +638,13 @@ function cRes(){
   const fromFollow=ls.filter(c=>c.status==='compro'&&num(c.attempts)>0).length;
   return`<div class="kpis">${kpi('Chats · 30 días',ls.length,'')}${kpi('Compraron',won,ls.length?Math.round(won/ls.length*100)+'% de cierre':'','lime')}${kpi('En seguimiento',open,fromFollow+' compraron tras seguimiento')}</div>
   <div class="card"><h2>Por qué no compran</h2>${keys.length?keys.map(k=>`<div class="rb"><span>${esc(k)}</span><div class="bg"><i style="width:${Math.round(rs[k]/mx*100)}%"></i></div><span class="c">${rs[k]}</span></div>`).join(''):emptyBox('Todavía sin datos','Cada chat descartado con su motivo aparece aquí.')}</div>
-  <div class="card"><h2>Últimos chats</h2>${S.chats.slice(0,30).map(c=>`<div class="ln"><div><b>${esc(c.customer||'Sin nombre')}</b> <span class="xs muted">· ${esc(c.status==='compro'?'Compró':c.status==='descartado'?'Descartado'+(c.reason?' · '+c.reason:''):'En seguimiento')}</span><div class="xs muted">${dshort(c.day)} · ${esc(c.channel||'')}${c.product_id?' · '+esc((prod(c.product_id)||{}).name||''):''}${c.note?' · '+esc(c.note):''}</div></div></div>`).join('')||emptyBox('Sin chats todavía','')}</div>`;
+  <div class="card"><h2>Últimos chats</h2>${S.chats.slice(0,30).map(c=>`<div class="ln"><div><b>${esc(c.customer||'Sin nombre')}</b> <span class="xs muted">· ${esc(c.status==='compro'?'Compró':c.status==='descartado'?'Descartado'+(c.reason?' · '+c.reason:''):'En seguimiento')}</span><div class="xs muted">${dshort(c.day)} · ${esc(c.channel||'')}${c.instagram?' · @'+esc(igUser(c.instagram)):''}${c.product_id?' · '+esc((prod(c.product_id)||{}).name||''):''}${c.note?' · '+esc(c.note):''}</div></div></div>`).join('')||emptyBox('Sin chats todavía','')}</div>`;
 }
 function guion(){return`<details class="gu"><summary>Guion de venta</summary>
   <p class="xs muted">Versión 1. Se ajusta cada semana con lo que digan los chats (mira Resultados → Por qué no compran).</p>
   <ol>
-  <li><b>Responde en menos de 5 minutos.</b> Un chat de anuncio se enfría rápido. “¡Hola! Soy Andrés de Smartbasic 👋 ¿Cuál te interesó?”</li>
-  <li><b>Pregunta para qué es.</b> “¿Es para ti o para regalar? ¿Para entrenar, el trabajo, el día a día?” Escucha antes de vender.</li>
+  <li><b>Responde en menos de 5 minutos, con el precio.</b> Si viene de un anuncio: saludo + precio + video real. “¡Epa! Los AirPods Pro 2 están en $25 BCV. Te mando un video de los reales 👇 ¿Desde qué ciudad me escribes?”</li>
+  <li><b>Después pregunta para qué es.</b> “¿Es para ti o para regalar?” Nunca como primer mensaje.</li>
   <li><b>Recomienda uno solo</b> y di también lo que NO hace. “Te recomiendo los AirPods Pro 2: cancelación de ruido y aguantan sudor. No son para nadar.”</li>
   <li><b>Da el precio completo de una vez.</b> “Salen en $25 a tasa BCV (Bs. X). Si pagas en USDT o Zelle, son X. Delivery hoy en tu zona o MRW a toda Venezuela.”</li>
   <li><b>Cierra con una pregunta fácil.</b> “¿Te lo aparto? Pásame nombre, teléfono y dirección y te mando los datos de pago.”</li>
@@ -651,21 +656,23 @@ function guion(){return`<details class="gu"><summary>Guion de venta</summary>
   <div class="q"><b>“¿Son originales?”</b> Di la verdad: el nivel de calidad (AAA o top quality), qué hacen bien y qué no. Nunca digas que son Apple originales.</div>
   <div class="q"><b>“¿Y si no llega / si sale malo?”</b> “Te mando foto del paquete y la guía MRW el mismo día. Si falla, lo vemos por aquí mismo.”</div>
   <div class="q"><b>“Déjame pensarlo.”</b> “Claro. ¿Qué te hace dudar: el precio, el envío o el modelo?” Anota la respuesta y la fecha para escribirle.</div>
+  <div class="q"><b>“¿Tienen Cashea?”</b> “Todavía no, pero lo estamos integrando. ¿Te aviso apenas lo tengamos?” No discutas. Regístralo con la nota “Espera Cashea”.</div>
   <div class="q"><b>“¿Tienen tienda?”</b> “Trabajamos por delivery y MRW. Si prefieres, coordinamos entrega en un punto.”</div>
   </details>`}
 async function saveChat(btn){
   const ch=S.ch;if(!ch.result)return setMsg('#ch-msg','Elige cómo terminó el chat.','err');
   if(ch.result==='no_cerro'&&!ch.reason)return setMsg('#ch-msg','Elige el motivo.','err');
   const isF=ch.result==='seguimiento';
-  if(isF&&(!String(ch.customer||'').trim()||!String(ch.phone||'').trim()||!ch.note.trim()))return setMsg('#ch-msg','Para el seguimiento pon nombre, WhatsApp y en qué quedaron.','err');
+  const igv=igUser(ch.instagram);
+  if(isF&&(!String(ch.customer||'').trim()||(!String(ch.phone||'').trim()&&!igv)||!ch.note.trim()))return setMsg('#ch-msg','Para el seguimiento pon nombre, WhatsApp o Instagram, y en qué quedaron.','err');
   const status=ch.result==='vendio'?'compro':ch.result==='no_cerro'?'descartado':'abierto';
   btn.disabled=true;
   const r=await sb.from('chats').insert({channel:ch.channel,product_id:ch.product_id||null,result:ch.result,reason:ch.result==='no_cerro'?ch.reason:null,note:ch.note.trim()||null,
-    customer:String(ch.customer||'').trim()||null,phone:String(ch.phone||'').trim()||null,status,next_at:isF?addDays(today(),num(ch.next||'1')):null,
+    customer:String(ch.customer||'').trim()||null,phone:String(ch.phone||'').trim()||null,instagram:igv||null,source:ch.source||null,status,next_at:isF?addDays(today(),num(ch.next||'1')):null,
     log:ch.note.trim()?[{ts:new Date().toISOString(),text:ch.note.trim()}]:[]});
   btn.disabled=false;
   if(r.error)return setMsg('#ch-msg',r.error.message,'err');
-  S.ch={result:'',reason:'',channel:ch.channel,product_id:'',note:'',customer:'',phone:'',next:'1'};
+  S.ch={result:'',reason:'',channel:ch.channel,product_id:'',note:'',customer:'',phone:'',instagram:'',source:ch.source||'Anuncio',next:'1'};
   toast(isF?'Guardado en Seguimientos':'Chat guardado');if(isF)S.ctab='seg';await loadAll();
 }
 function openTouch(id){
@@ -702,6 +709,13 @@ async function saveLost(reason){
   const r=await sb.from('chats').update({status:'descartado',reason,log,next_at:null,updated_at:new Date().toISOString()}).eq('id',c.id);
   if(r.error)return setMsg('#lost-msg',r.error.message,'err');
   closeModal();toast('Descartado');await loadAll();
+}
+async function openIG(id){
+  const c=S.chats.find(x=>x.id===id);if(!c)return;const u=igUser(c.instagram);if(!u)return;
+  const txt=followText(c);let ok=false;
+  try{await navigator.clipboard.writeText(txt);ok=true}catch(e){}
+  window.open('https://ig.me/m/'+encodeURIComponent(u),'_blank','noopener');
+  toast(ok?'Mensaje copiado: pégalo en el chat de Instagram':'Abre el chat y escríbele');
 }
 function startWon(id){
   const c=S.chats.find(x=>x.id===id);if(!c)return;
@@ -863,6 +877,7 @@ const ACT={
   'ch-res':b=>{S.ch.result=b.dataset.v;if(S.ch.result!=='no_cerro')S.ch.reason='';render()},
   'ch-reason':b=>{S.ch.reason=b.dataset.v;render()},
   'ch-save':b=>saveChat(b),
+  'l-ig':b=>openIG(b.dataset.id),
   'ch-next':b=>{S.ch.next=b.dataset.v;render()},
   ctab:b=>{S.ctab=b.dataset.v;render()},
   'l-touch':b=>openTouch(b.dataset.id),
